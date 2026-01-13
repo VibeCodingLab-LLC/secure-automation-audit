@@ -1,0 +1,46 @@
+{
+  "name": "Sample Vulnerable Workflow",
+  "version": "1.0",
+  "description": "Example workflow with intentional vulnerabilities for testing",
+  "config": {
+    "api_key": "sk_live_test123456789abcdefghijklmnop",
+    "stripe_secret": "sk_live_51ABC123456789",
+    "database_url": "postgres://admin:password123@db.production.com:5432/users",
+    "webhook_endpoint": "http://api.example.com/webhook/receive",
+    "slack_token": "xoxb-123456789012-123456789012-AbCdEfGhIjKlMnOpQrStUvWx"
+  },
+  "triggers": [
+    {
+      "type": "webhook",
+      "url": "http://webhooks.zapier.com/hooks/catch/123456",
+      "auth": "none"
+    }
+  ],
+  "actions": [
+    {
+      "name": "Fetch User Data",
+      "type": "http_request",
+      "method": "GET",
+      "url": "http://api.internal.com/users",
+      "headers": {
+        "Authorization": "Basic YWRtaW46cGFzc3dvcmQxMjM="
+      }
+    },
+    {
+      "name": "Store in Database",
+      "type": "database",
+      "query": "INSERT INTO users (name, email) VALUES ('" + "{{user.name}}" + "', '{{user.email}}')"
+    },
+    {
+      "name": "Send Notification",
+      "type": "slack",
+      "channel": "#general",
+      "message": "New user: {{user.email}} - Password: {{user.password}}"
+    }
+  ],
+  "settings": {
+    "encryption": false,
+    "audit_logging": false,
+    "data_retention_days": null
+  }
+}

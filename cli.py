@@ -117,7 +117,9 @@ def spinner(message: str = "Processing", duration: float = 1.5):
         i += 1
     sys.stdout.write('\r' + ' ' * 50 + '\r')
 
-def progress_bar(current: int, total: int, width: int = 40, label: str = ""):
+def progress_bar(current: int, total: int, width: int = 40, label: str = "") -> None:
+    if total <= 0:
+        return
     percent = current / total
     filled = int(width * percent)
     bar = '█' * filled + '░' * (width - filled)
@@ -134,6 +136,37 @@ def print_box(title: str, content: List[str], color: str = Colors.CYAN):
     for line in content:
         print(f"║  {line.ljust(width - 2)}║")
     print(f"╚{'═' * width}╝{Colors.END}")
+
+def validate_file_path(filepath: str) -> Optional[str]:
+    """
+    Validate and sanitize file path to prevent path traversal attacks.
+    Returns the canonical path if valid, None if rejected.
+    """
+    if not filepath:
+        return None
+
+    # Resolve to absolute path and normalize (resolves .., symlinks, etc.)
+    try:
+        canonical_path = os.path.realpath(os.path.abspath(filepath))
+    except (OSError, ValueError):
+        return None
+
+    # Check if the path is within allowed directories
+    is_allowed = any(
+        canonical_path.startswith(os.path.realpath(allowed_dir))
+        for allowed_dir in ALLOWED_SCAN_DIRS
+    )
+
+    if not is_allowed:
+        print(f"\n  {Colors.RED}✗ Security: Path outside allowed directories{Colors.END}")
+        print(f"  {Colors.DIM}Allowed: current directory and user home{Colors.END}")
+        return None
+
+    # Verify it's a file (not directory) and exists
+    if not os.path.isfile(canonical_path):
+        return None
+
+    return canonical_path
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # SECURITY SCANNER ENGINE
@@ -165,6 +198,22 @@ SECRET_PATTERNS = {
 
 SAFE_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', 'example.com', 'test.com']
 
+# Security: Allowed directories for file scanning (prevents path traversal)
+ALLOWED_SCAN_DIRS = [
+    os.path.abspath('.'),  # Current working directory
+    os.path.expanduser('~'),  # User home directory
+]
+
+# Risk score weights (extracted from magic numbers)
+SEVERITY_WEIGHTS = {
+    'CRITICAL': 25,
+    'HIGH': 15,
+    'MEDIUM': 5,
+    'LOW': 1,
+}
+MAX_RISK_SCORE = 100
+MAX_FINDINGS_DISPLAY = 10
+
 class Finding:
     def __init__(self, severity: str, title: str, description: str, 
                  location: str = "", cwe: str = "", fix: str = ""):
@@ -183,7 +232,6 @@ class ScanResult:
         self.high: int = 0
         self.medium: int = 0
         self.low: int = 0
-        self.info: int = 0
 
 def scan_secrets(content: str, filename: str) -> List[Finding]:
     findings = []
@@ -265,34 +313,83 @@ def scan_missing_auth(content: str, filename: str) -> List[Finding]:
         ))
     return findings
 
-def run_scan(filepath: str, verbose: bool = False) -> ScanResult:
+def run_scan(filepath: str, verbose: bool = False) -> Optional[ScanResult]:
+    """
+    Run security scan on a file.
+
+    Args:
+        filepath: Path to the file to scan (will be validated)
+        verbose: If True, print detailed scan progress
+
+    Returns:
+        ScanResult object or None if file validation fails
+    """
     result = ScanResult()
-    
-    with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-        content = f.read()
-    
-    filename = os.path.basename(filepath)
-    
+
+    # Validate file path to prevent path traversal
+    validated_path = validate_file_path(filepath)
+    if validated_path is None:
+        print(f"\n  {Colors.RED}✗ Invalid or inaccessible file path{Colors.END}")
+        return None
+
+    if verbose:
+        print(f"  {Colors.DIM}[DEBUG] Scanning: {validated_path}{Colors.END}")
+
+    try:
+        with open(validated_path, 'r', encoding='utf-8') as f:
+            content = f.read()
+    except UnicodeDecodeError:
+        # Fallback for binary or non-UTF8 files
+        with open(validated_path, 'r', encoding='latin-1') as f:
+            content = f.read()
+        if verbose:
+            print(f"  {Colors.YELLOW}[WARN] File not UTF-8, using latin-1 fallback{Colors.END}")
+    except IOError as e:
+        print(f"\n  {Colors.RED}✗ Failed to read file: {e}{Colors.END}")
+        return None
+
+    filename = os.path.basename(validated_path)
+
     # Run all scans
+    if verbose:
+        print(f"  {Colors.DIM}[DEBUG] Running secret scan...{Colors.END}")
     result.findings.extend(scan_secrets(content, filename))
+
+    if verbose:
+        print(f"  {Colors.DIM}[DEBUG] Running HTTP URL scan...{Colors.END}")
     result.findings.extend(scan_http_urls(content, filename))
+
+    if verbose:
+        print(f"  {Colors.DIM}[DEBUG] Running SQL injection scan...{Colors.END}")
     result.findings.extend(scan_sql_injection(content, filename))
+
+    if verbose:
+        print(f"  {Colors.DIM}[DEBUG] Running auth scan...{Colors.END}")
     result.findings.extend(scan_missing_auth(content, filename))
-    
+
     # Count by severity
-    for f in result.findings:
-        if f.severity == "CRITICAL":
+    for finding in result.findings:
+        if finding.severity == "CRITICAL":
             result.critical += 1
-        elif f.severity == "HIGH":
+        elif finding.severity == "HIGH":
             result.high += 1
-        elif f.severity == "MEDIUM":
+        elif finding.severity == "MEDIUM":
             result.medium += 1
-        elif f.severity == "LOW":
+        elif finding.severity == "LOW":
             result.low += 1
-    
-    # Calculate risk score
-    result.risk_score = min(100, result.critical * 25 + result.high * 15 + result.medium * 5 + result.low * 1)
-    
+
+    # Calculate risk score using constants
+    result.risk_score = min(
+        MAX_RISK_SCORE,
+        result.critical * SEVERITY_WEIGHTS['CRITICAL'] +
+        result.high * SEVERITY_WEIGHTS['HIGH'] +
+        result.medium * SEVERITY_WEIGHTS['MEDIUM'] +
+        result.low * SEVERITY_WEIGHTS['LOW']
+    )
+
+    if verbose:
+        print(f"  {Colors.DIM}[DEBUG] Found {len(result.findings)} issues, risk score: {result.risk_score}{Colors.END}")
+
     return result
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -390,39 +487,46 @@ def display_results(result: ScanResult, filepath: str):
     
     if result.findings:
         print(f"\n{Colors.BOLD}  📋 FINDINGS:{Colors.END}\n")
-        for i, finding in enumerate(result.findings[:10], 1):
+        for i, finding in enumerate(result.findings[:MAX_FINDINGS_DISPLAY], 1):
             sev_color = Colors.RED if finding.severity == "CRITICAL" else Colors.YELLOW if finding.severity == "HIGH" else Colors.CYAN
             print(f"  {sev_color}[{finding.severity}]{Colors.END} {finding.title}")
             print(f"           {Colors.DIM}Location: {finding.location}{Colors.END}")
             print(f"           {Colors.DIM}Fix: {finding.fix}{Colors.END}\n")
+        if len(result.findings) > MAX_FINDINGS_DISPLAY:
+            print(f"  {Colors.DIM}... and {len(result.findings) - MAX_FINDINGS_DISPLAY} more findings{Colors.END}\n")
 
 def run_demo():
     clear_screen()
     print(BANNER_SCAN)
     print(f"\n{Colors.CYAN}  🧪 Running demo with sample vulnerable workflow...{Colors.END}\n")
-    
-    # Create sample file
+
+    # Create sample file with clearly fake example credentials for demo purposes
+    # These patterns are designed to trigger the scanner's detection rules
     os.makedirs("examples", exist_ok=True)
     sample_file = "examples/sample_workflow.json"
     sample_data = {
-        "name": "Demo Workflow",
+        "name": "Demo Workflow (EXAMPLE ONLY)",
+        "description": "This file contains FAKE credentials for scanner testing",
         "config": {
-            "api_key": "sk_live_demo123456789abcdef",
+            "api_key": "EXAMPLE_sk_live_FAKEFAKEFAKE123456",
             "webhook_url": "http://api.example.com/webhook",
-            "database": "postgres://user:password@db.example.com/data",
+            "database": "postgres://EXAMPLE_USER:EXAMPLE_PASS@localhost/testdb",
             "auth": "none"
         },
         "steps": [
-            {"action": "http_request", "url": "http://external-api.com/data"}
+            {"action": "http_request", "url": "http://httpbin.org/get"}
         ]
     }
-    
+
     with open(sample_file, 'w') as f:
         json.dump(sample_data, f, indent=2)
-    
+
     spinner("Scanning", 2)
     result = run_scan(sample_file)
-    display_results(result, sample_file)
+    if result:
+        display_results(result, sample_file)
+    else:
+        print(f"\n  {Colors.RED}✗ Demo scan failed{Colors.END}")
 
 def show_help():
     clear_screen()
@@ -485,7 +589,11 @@ def main():
             print(BANNER_SCAN)
             spinner("Scanning", 1.5)
             result = run_scan(args.file, args.verbose or args.debug)
-            display_results(result, args.file)
+            if result:
+                display_results(result, args.file)
+            else:
+                print(f"\n  {Colors.RED}✗ Scan failed - check file path{Colors.END}")
+                sys.exit(1)
         return
     
     # Interactive mode
@@ -497,14 +605,19 @@ def main():
             if filepath:
                 spinner("Scanning", 2)
                 result = run_scan(filepath)
-                display_results(result, filepath)
+                if result:
+                    display_results(result, filepath)
                 input(f"\n  {Colors.BOLD}Press Enter to continue...{Colors.END}")
         
         elif choice == "2":
             print(f"\n{Colors.CYAN}  Enter directory path:{Colors.END}")
             dirpath = input(f"  {Colors.BOLD}Path: {Colors.END}").strip()
             if os.path.isdir(dirpath):
-                files = list(Path(dirpath).glob("*.json")) + list(Path(dirpath).glob("*.yaml"))
+                files = (
+                    list(Path(dirpath).glob("*.json")) +
+                    list(Path(dirpath).glob("*.yaml")) +
+                    list(Path(dirpath).glob("*.yml"))
+                )
                 print(f"\n  {Colors.GREEN}Found {len(files)} workflow files{Colors.END}")
                 for f in files[:10]:
                     print(f"    • {f}")
@@ -523,7 +636,8 @@ def main():
             if filepath:
                 print(f"\n{Colors.YELLOW}  🔧 DEBUG MODE{Colors.END}\n")
                 result = run_scan(filepath, verbose=True)
-                display_results(result, filepath)
+                if result:
+                    display_results(result, filepath)
                 input(f"\n  {Colors.BOLD}Press Enter to continue...{Colors.END}")
         
         elif choice == "6":

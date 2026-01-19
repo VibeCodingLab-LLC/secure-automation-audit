@@ -1,0 +1,9 @@
+{
+  "name": "Test Vulnerable Workflow",
+  "config": {
+    "api_key": "EXAMPLE_sk_live_FAKE1234567890abcdefghij",
+    "database": "postgres://user:password123@db.example.com:5432/prod",
+    "webhook": "http://insecure-api.example.org/webhook"
+  },
+  "query": "SELECT * FROM users WHERE id = " + userId
+}

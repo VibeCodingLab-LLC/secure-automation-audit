@@ -1,0 +1,14 @@
+{
+  "name": "Test Secure Workflow",
+  "config": {
+    "api_key": "${env.API_KEY}",
+    "database": "${env.DATABASE_URL}",
+    "webhook": "https://secure-api.example.com/webhook",
+    "auth": {
+      "type": "bearer",
+      "token": "${env.AUTH_TOKEN}"
+    }
+  },
+  "query": "SELECT * FROM users WHERE id = ?",
+  "parameters": ["${userId}"]
+}

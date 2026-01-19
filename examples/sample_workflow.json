@@ -1,18 +1,19 @@
 {
-  "name": "Sample Vulnerable Workflow",
+  "name": "Sample Vulnerable Workflow (EXAMPLE ONLY)",
   "version": "1.0",
-  "description": "Example workflow with intentional vulnerabilities for testing",
+  "description": "Example workflow with INTENTIONAL vulnerabilities for scanner testing. All credentials are FAKE examples.",
   "config": {
-    "api_key": "sk_live_test123456789abcdefghijklmnop",
-    "stripe_secret": "sk_live_51ABC123456789",
-    "database_url": "postgres://admin:password123@db.production.com:5432/users",
+    "_WARNING": "These are FAKE credentials for testing the security scanner",
+    "api_key": "EXAMPLE_sk_live_FAKE_0000000000000000",
+    "stripe_secret": "EXAMPLE_sk_live_FAKE_000000000",
+    "database_url": "postgres://EXAMPLE_USER:EXAMPLE_PASS@localhost:5432/testdb",
     "webhook_endpoint": "http://api.example.com/webhook/receive",
-    "slack_token": "xoxb-123456789012-123456789012-AbCdEfGhIjKlMnOpQrStUvWx"
+    "slack_token": "xoxb-EXAMPLE-FAKE-TOKEN-000000000000"
   },
   "triggers": [
     {
       "type": "webhook",
-      "url": "http://webhooks.zapier.com/hooks/catch/123456",
+      "url": "http://webhooks.example.com/hooks/catch/000000",
       "auth": "none"
     }
   ],
@@ -21,26 +22,35 @@
       "name": "Fetch User Data",
       "type": "http_request",
       "method": "GET",
-      "url": "http://api.internal.com/users",
+      "url": "http://api.internal.example.com/users",
       "headers": {
-        "Authorization": "Basic YWRtaW46cGFzc3dvcmQxMjM="
+        "Authorization": "Basic RVhBTVBMRV9VU0VSOkVYQU1QTEVfUEFTUw=="
       }
     },
     {
       "name": "Store in Database",
       "type": "database",
-      "query": "INSERT INTO users (name, email) VALUES ('" + "{{user.name}}" + "', '{{user.email}}')"
+      "query": "INSERT INTO users (name, email) VALUES ($1, $2)",
+      "parameters": ["{{user.name}}", "{{user.email}}"],
+      "_note": "Using parameterized query - this is the SECURE way"
+    },
+    {
+      "name": "Store in Database (VULNERABLE EXAMPLE)",
+      "type": "database",
+      "query_vulnerable_example": "INSERT INTO users (name, email) VALUES ('{{user.name}}', '{{user.email}}')",
+      "_warning": "DO NOT use string concatenation like this in production"
     },
     {
       "name": "Send Notification",
       "type": "slack",
       "channel": "#general",
-      "message": "New user: {{user.email}} - Password: {{user.password}}"
+      "message": "New user: {{user.email}}"
     }
   ],
   "settings": {
     "encryption": false,
     "audit_logging": false,
-    "data_retention_days": null
+    "data_retention_days": null,
+    "_note": "These settings are intentionally insecure for testing"
   }
 }
